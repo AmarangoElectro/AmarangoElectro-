@@ -17,10 +17,7 @@
     ]
   },
   "triggers": {
-    "crons": [
-      "30 12 * * *",
-      "0 15 * * *"
-    ]
+    "crons": []
   },
   "vars": {
     "SUPABASE_URL": "https://zctaukyrhsmpjkcddcqq.supabase.co",
