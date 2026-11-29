@@ -1,7 +1,5 @@
 import base from "./worker.mjs";
-import { dispatchAdminTaskMail } from "./admin-task-mail.mjs";
 
-const TASK_MAIL_CRONS = new Set(["30 12 * * *", "0 15 * * *"]);
 
 const PRO_UX_HEAD = `
 <link rel="stylesheet" href="/professional-ux.css?v=20260823-2">
@@ -238,27 +236,44 @@ async function aplicarRescateMargarita(request, response, env) {
   return json({ ...data, respuesta: final, cambio_tema: true }, 200);
 }
 
+// BAJA DE LA TIENDA VIEJA (Max, 29/11/2026: «dá de baja la tienda vieja, para no tener gastos»).
+// La tienda ahora es la V16. Las páginas mandan a la V16; Margarita (Gemini), los envíos y las tareas programadas quedan
+// apagados. Se mantienen SOLO las lecturas que la V16 todavía usa (catálogo en caché e imágenes) y los archivos.
+// No se borran datos, fotos, base ni dominio. Para volver atrás: revertir este cambio.
+export const V16_URL = "https://app.amarangoelectro.com.ar/";
+const LECTURAS_QUE_USA_V16 = new Set(["/api/catalogo-cache", "/api/imagen-tienda", "/api/imagen-proveedor", "/.netlify/functions/imagen-proveedor"]);
+export function bajaTiendaVieja(request) {
+  const url = new URL(request.url);
+  const metodo = request.method.toUpperCase();
+  if (LECTURAS_QUE_USA_V16.has(url.pathname)) return metodo === "GET" || metodo === "HEAD" ? null : cerrada(405);
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/.netlify/functions/")) return cerrada(410);
+  if (metodo !== "GET" && metodo !== "HEAD") return cerrada(405);
+  // Páginas (/, /tienda, /calculadora, cualquier .html o ruta sin extensión): a la V16.
+  const ultima = url.pathname.split("/").pop() || "";
+  if (url.pathname === "/" || /\.html?$/i.test(ultima) || !ultima.includes(".")) {
+    return new Response(null, { status: 307, headers: { location: V16_URL, "cache-control": "no-store", "cdn-cache-control": "no-store" } });
+  }
+  return null; // imágenes, íconos y demás archivos siguen sirviéndose (enlaces viejos compartidos)
+}
+function cerrada(status) {
+  return new Response(JSON.stringify({ ok: false, estado: "tienda_vieja_dada_de_baja", usar: V16_URL }), {
+    status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+  });
+}
+
 export default {
   async fetch(request, env, ctx) {
+    const baja = bajaTiendaVieja(request);
+    if (baja) return baja;
     const requestBackup = request.clone();
     const response = await base.fetch(request, env, ctx);
     const rescatada = await aplicarRescateMargarita(requestBackup, response, env);
     if (request.method === "GET") return aplicarUxProfesional(rescatada);
     return rescatada;
   },
-  async scheduled(controller, env, ctx) {
-    // No modifica los cron existentes de sincronización de proveedores.
-    // El correo sólo se despacha con el cron dedicado y credenciales secretas presentes.
-    // Correos de tareas sólo a las 9:30 y a las 12:00 de Argentina (12:30 y 15:00 UTC), pedido de Max 19/11/2026.
-    // Antes salían cada 5 minutos.
-    if (TASK_MAIL_CRONS.has(controller?.cron)) {
-      ctx.waitUntil(dispatchAdminTaskMail(env).catch((error) => {
-        console.warn("Admin task mail scheduler unavailable", String(error?.message || error).slice(0, 90));
-      }));
-      return;
-    }
-    if (base && typeof base.scheduled === "function") {
-      return base.scheduled(controller, env, ctx);
-    }
+  async scheduled(controller) {
+    // Tienda vieja dada de baja (29/11/2026): ninguna tarea programada hace nada (ni correos de tareas ni proveedores).
+    // Antes: correos de tareas a las 9:30 y 12:00 (dispatchAdminTaskMail). Se conserva el módulo para poder volver atrás.
+    console.log("tienda_vieja_dada_de_baja_cron_inerte", controller && controller.cron);
   },
 };
